@@ -245,8 +245,9 @@ private fun LocationCard(viewModel: HomeViewModel, session: SosSnapshot) {
                     Text("The scan did not look like a surveyed room.", color = PaperDim)
                 }
             }
-            if (viewModel.scanNote.isNotBlank()) {
-                Text(viewModel.scanNote, color = PaperDim, style = MaterialTheme.typography.bodyMedium)
+            val scanNote = if (session.active) session.scanNote else viewModel.scanNote
+            if (scanNote.isNotBlank()) {
+                Text(scanNote, color = PaperDim, style = MaterialTheme.typography.bodyMedium)
             }
             if (session.active && session.updatedAt > 0L) {
                 Text(
