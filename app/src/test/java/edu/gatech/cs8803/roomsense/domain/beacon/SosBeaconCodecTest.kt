@@ -34,6 +34,18 @@ class SosBeaconCodecTest {
     }
 
     @Test
+    fun longRoomTruncationDoesNotSplitAnEmoji() {
+        val room = "Lab " + "\uD83D\uDE00".repeat(8)
+        val encoded = SosBeaconCodec.encodeRoom("ABCDEF", room, maxBytes = 24)
+        val heard = SosBeaconCodec.decode(encoded, SosBeaconCodec.encodeSsid("Hall"))
+        assertEquals("ABCDEF", heard?.code)
+        assertTrue(room.startsWith(heard!!.room))
+        assertTrue(heard.room.length < room.length)
+        assertTrue(!heard.room.contains('\uFFFD'))
+        assertTrue(encoded.size <= 24)
+    }
+
+    @Test
     fun garbageAndEmptyAreIgnored() {
         assertNull(SosBeaconCodec.decode(null, null))
         assertNull(SosBeaconCodec.decode(byteArrayOf(1, 2, 3, 4), null))

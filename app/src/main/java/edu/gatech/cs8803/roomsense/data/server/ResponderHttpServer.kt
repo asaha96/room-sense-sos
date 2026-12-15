@@ -103,7 +103,7 @@ class ResponderHttpServer(
                 )
                 "/fonts/source-sans-3.ttf" -> {
                     val bytes = appContext.resources.openRawResource(
-                        edu.gatech.cs8803.roomsense.R.font.source_sans_3,
+                        edu.gatech.cs8803.roomsense.R.raw.source_sans_3,
                     ).use { it.readBytes() }
                     write(socket, 200, "OK", "font/ttf", bytes)
                 }

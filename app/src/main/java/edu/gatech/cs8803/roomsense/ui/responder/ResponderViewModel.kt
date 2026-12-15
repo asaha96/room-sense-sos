@@ -16,7 +16,9 @@ import edu.gatech.cs8803.roomsense.domain.beacon.JoinInfo
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -42,7 +44,7 @@ data class MapLinkState(
             phase == MapPhase.Joining || phase == MapPhase.Loading
 }
 
-class ResponderViewModel(graph: AppGraph) : ViewModel() {
+class ResponderViewModel(private val graph: AppGraph) : ViewModel() {
     private val scanner = BleIncidentScanner(graph.appContext)
     private val gatt = JoinInfoGattClient(graph.appContext)
     private val link = HotspotLink(graph.appContext)
@@ -50,7 +52,8 @@ class ResponderViewModel(graph: AppGraph) : ViewModel() {
     private var mapJob: Job? = null
     private var lastIncident: NearbyIncident? = null
 
-    val incidents: StateFlow<List<NearbyIncident>> = scanner.incidents
+    private val _incidents = MutableStateFlow<List<NearbyIncident>>(emptyList())
+    val incidents: StateFlow<List<NearbyIncident>> = _incidents.asStateFlow()
     var status by mutableStateOf("Not listening.")
         private set
     var listening by mutableStateOf(false)
@@ -58,11 +61,20 @@ class ResponderViewModel(graph: AppGraph) : ViewModel() {
     var mapLink by mutableStateOf(MapLinkState())
         private set
 
-    /** Bluetooth map for the incident the responder opened, if any. */
-    var remote by mutableStateOf<RemoteMapSession?>(null)
+    /** Bluetooth map, or a demo loopback, for the incident the responder opened. */
+    var remote by mutableStateOf<RemoteMapSource?>(null)
         private set
     private var remoteIncident: NearbyIncident? = null
     private val appContext = graph.appContext
+
+    init {
+        viewModelScope.launch {
+            scanner.incidents.collect { refreshIncidents() }
+        }
+        viewModelScope.launch {
+            graph.session.state.collect { refreshIncidents() }
+        }
+    }
 
     fun toggle() {
         if (listening) {
@@ -142,21 +154,52 @@ class ResponderViewModel(graph: AppGraph) : ViewModel() {
      * no device to connect to, so the caller can use the hotspot flow instead.
      */
     fun openRemote(incident: NearbyIncident): Boolean {
-        val device = incident.device ?: return false
+        val local = graph.session.state.value
+        val loopback = local.demoMode && local.active && local.code.equals(incident.code, ignoreCase = true)
+        val device = incident.device
+        if (!loopback && device == null) return false
         closeMap()
         remote?.stop()
         remoteIncident = incident
         val code = incident.code
-        remote = RemoteMapSession(
-            context = appContext,
-            code = code,
-            initialDevice = device,
-            latestDevice = { scanner.incidents.value.firstOrNull { it.code == code }?.device },
-            scope = viewModelScope,
-        ).also { it.start() }
-        // Keep scanning so a rotated Bluetooth address can still be found.
-        startListening()
+        remote = if (loopback) {
+            DemoMapLoopback(graph, code, viewModelScope)
+        } else {
+            RemoteMapSession(
+                context = appContext,
+                code = code,
+                initialDevice = device!!,
+                latestDevice = { scanner.incidents.value.firstOrNull { it.code == code }?.device },
+                scope = viewModelScope,
+            )
+        }.also { it.start() }
+        if (!loopback) startListening()
         return true
+    }
+
+    private fun refreshIncidents() {
+        val heard = scanner.incidents.value
+        val demo = demoIncident()
+        _incidents.value = if (demo == null) {
+            heard
+        } else {
+            listOf(demo) + heard.filter { !it.code.equals(demo.code, ignoreCase = true) }
+        }
+    }
+
+    /** The SOS running on this phone, shown on Listen only while demo mode is on. */
+    private fun demoIncident(): NearbyIncident? {
+        val snapshot = graph.session.state.value
+        val code = snapshot.code
+        if (!snapshot.demoMode || !snapshot.active || code.isNullOrBlank()) return null
+        return NearbyIncident(
+            code = code,
+            room = snapshot.roomName ?: "Unknown room",
+            ssid = snapshot.ssid.orEmpty(),
+            rssi = -40,
+            lastSeenMillis = snapshot.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            device = null,
+        )
     }
 
     fun retryRemote() {

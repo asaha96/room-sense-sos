@@ -40,7 +40,7 @@ object SosBeaconCodec {
         var roomName = room
         var encoded = frame(VERSION_ROOM, listOf(code, roomName))
         while (encoded.size > maxBytes && roomName.isNotEmpty()) {
-            roomName = roomName.dropLast(1)
+            roomName = shorten(roomName)
             encoded = frame(VERSION_ROOM, listOf(code, roomName))
         }
         return encoded
@@ -50,7 +50,7 @@ object SosBeaconCodec {
         var name = ssid
         var encoded = frame(VERSION_SSID, listOf(name))
         while (encoded.size > maxBytes && name.isNotEmpty()) {
-            name = name.dropLast(1)
+            name = shorten(name)
             encoded = frame(VERSION_SSID, listOf(name))
         }
         return encoded
@@ -84,14 +84,24 @@ object SosBeaconCodec {
         var ssidName = ssid
         var encoded = encode(roomName, ssidName)
         while (encoded.size > maxBytes && roomName.isNotEmpty()) {
-            roomName = roomName.dropLast(1)
+            roomName = shorten(roomName)
             encoded = encode(roomName, ssidName)
         }
         while (encoded.size > maxBytes && ssidName.isNotEmpty()) {
-            ssidName = ssidName.dropLast(1)
+            ssidName = shorten(ssidName)
             encoded = encode(roomName, ssidName)
         }
         encoded
+    }
+
+    /** Drop one Unicode scalar, never a single half of a surrogate pair. */
+    private fun shorten(value: String): String {
+        if (value.isEmpty()) return value
+        val last = value.last()
+        if (last.isLowSurrogate() && value.length >= 2 && value[value.length - 2].isHighSurrogate()) {
+            return value.dropLast(2)
+        }
+        return value.dropLast(1)
     }
 
     private fun frame(version: Int, parts: List<String>): ByteArray {

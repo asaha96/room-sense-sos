@@ -70,11 +70,15 @@ class BleIncidentScanner(private val context: Context) {
 
     fun stop() {
         val scanCallback = callback ?: return
-        runCatching {
-            context.getSystemService(BluetoothManager::class.java)
-                ?.adapter?.bluetoothLeScanner?.stopScan(scanCallback)
-        }
         callback = null
+        try {
+            val scanner = context.getSystemService(BluetoothManager::class.java)
+                ?.adapter
+                ?.bluetoothLeScanner
+            scanner?.stopScan(scanCallback)
+        } catch (error: SecurityException) {
+            // Scan permission was revoked. Nothing further to stop.
+        }
     }
 
     fun prune(now: Long = System.currentTimeMillis(), maxAgeMs: Long = 20_000) {

@@ -42,6 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 class SosForegroundService : Service() {
@@ -54,7 +55,9 @@ class SosForegroundService : Service() {
     private var server: ResponderHttpServer? = null
     private var loopJob: Job? = null
     private var running = false
+    @Volatile
     private var lastAdvert: String? = null
+    private val advertGeneration = AtomicInteger(0)
 
     @Volatile
     private var advertising = false
@@ -275,15 +278,19 @@ class SosForegroundService : Service() {
     }
 
     private fun advertise() {
+        if (!running) return
         val state = graph.session.state.value
         val code = state.code ?: return
         val ssid = state.ssid.orEmpty()
         val room = state.roomName ?: "Unknown"
         val key = "$code|$ssid|$room"
-        if (key == lastAdvert) return
-        lastAdvert = key
+        if (key == lastAdvert && advertising) return
+        val generation = advertGeneration.incrementAndGet()
         ble.start(SosBeacon(code = code, ssid = ssid, room = room)) { note ->
-            advertising = note.startsWith("Broadcasting")
+            if (generation != advertGeneration.get()) return@start
+            val started = note.startsWith("Broadcasting")
+            advertising = started
+            if (started) lastAdvert = key
             graph.session.update { it.copy(bleNote = note) }
         }
     }
@@ -357,6 +364,7 @@ class SosForegroundService : Service() {
         running = false
         loopJob?.cancel()
         loopJob = null
+        advertGeneration.incrementAndGet()
         lastAdvert = null
         advertising = false
         ble.stop()

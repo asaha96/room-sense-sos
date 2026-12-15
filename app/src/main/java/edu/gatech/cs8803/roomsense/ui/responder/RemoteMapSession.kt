@@ -48,7 +48,16 @@ data class RemoteMapState(
     val floorProgress: Float? = null,
     /** Last time a STATUS read succeeded. */
     val lastHeardAt: Long = 0L,
+    /** True when this phone is showing its own demo SOS, with no Bluetooth link. */
+    val loopback: Boolean = false,
 )
+
+/** Something the map screen can watch. The real path is GATT. Demo mode can use a loopback. */
+interface RemoteMapSource {
+    val state: StateFlow<RemoteMapState>
+    fun start()
+    fun stop()
+}
 
 /**
  * Responder side. Keeps a GATT connection to the caller, downloads the room
@@ -62,11 +71,11 @@ class RemoteMapSession(
     /** The newest advertiser address for [code], since it can rotate. */
     private val latestDevice: () -> BluetoothDevice?,
     private val scope: CoroutineScope,
-) {
+) : RemoteMapSource {
     private val appContext = context.applicationContext
     private var lastDevice: BluetoothDevice = initialDevice
     private val _state = MutableStateFlow(RemoteMapState(code = code))
-    val state: StateFlow<RemoteMapState> = _state.asStateFlow()
+    override val state: StateFlow<RemoteMapState> = _state.asStateFlow()
     private var job: Job? = null
 
     private var layoutVersion = -1L
@@ -76,12 +85,12 @@ class RemoteMapSession(
 
     private class Fatal(message: String) : Exception(message)
 
-    fun start() {
+    override fun start() {
         job?.cancel()
         job = scope.launch { run() }
     }
 
-    fun stop() {
+    override fun stop() {
         job?.cancel()
         job = null
     }

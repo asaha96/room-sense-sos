@@ -67,7 +67,7 @@ import kotlin.math.roundToInt
 /** The caller's map, received over Bluetooth. */
 @Composable
 fun RemoteMapScreen(
-    session: RemoteMapSession,
+    session: RemoteMapSource,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onUseHotspot: () -> Unit,
@@ -96,7 +96,14 @@ fun RemoteMapScreen(
             }
             Column(Modifier.weight(1f)) {
                 Text("Caller's map", style = MaterialTheme.typography.headlineMedium)
-                Text("Over Bluetooth · no hotspot needed", color = PaperDim)
+                Text(
+                    if (state.loopback) {
+                        "Demo loopback on this phone. Bluetooth was not used."
+                    } else {
+                        "Over Bluetooth · no hotspot needed"
+                    },
+                    color = PaperDim,
+                )
             }
         }
 
