@@ -12,29 +12,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import edu.gatech.cs8803.roomsense.ui.theme.Paper
+import edu.gatech.cs8803.roomsense.ui.theme.White
 
 @Composable
 fun QrImage(
     payload: String,
     modifier: Modifier = Modifier,
     contentDescription: String = "QR code",
+    size: Dp = 112.dp,
 ) {
     val bitmap = remember(payload) { encodeQr(payload) }
     if (bitmap == null) return
     Box(
         modifier = modifier
+            .size(size)
             .clip(RoundedCornerShape(12.dp))
-            .background(Paper)
-            .size(168.dp),
+            .background(White),
     ) {
         Image(
             bitmap = bitmap,
             contentDescription = contentDescription,
-            modifier = Modifier.size(168.dp),
+            modifier = Modifier.size(size),
             contentScale = ContentScale.Fit,
         )
     }
@@ -47,7 +49,7 @@ private fun encodeQr(payload: String): androidx.compose.ui.graphics.ImageBitmap?
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         for (x in 0 until size) {
             for (y in 0 until size) {
-                bitmap.setPixel(x, y, if (matrix.get(x, y)) 0xFF12171C.toInt() else 0xFFF4EFE6.toInt())
+                bitmap.setPixel(x, y, if (matrix.get(x, y)) 0xFF17212F.toInt() else 0xFFFFFFFF.toInt())
             }
         }
         bitmap.asImageBitmap()
