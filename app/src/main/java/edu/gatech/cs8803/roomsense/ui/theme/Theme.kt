@@ -35,6 +35,7 @@ val Signal = Color(0xFFDC2F2A)
 val Action = Color(0xFF2457A7)
 val ActionDanger = Color(0xFFB32622)
 val Gold = Color(0xFF7C3A12)
+val CodeFamily = FontFamily.Monospace
 val Moss = Color(0xFF0F6B3C)
 val Line = Color(0xFFCBD2DC)
 val MapSurface = Color(0xFFEEF1F5)

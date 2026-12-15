@@ -1,5 +1,6 @@
 package edu.gatech.cs8803.roomsense.data.ble
 
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
@@ -20,6 +21,8 @@ data class NearbyIncident(
     val ssid: String,
     val rssi: Int,
     val lastSeenMillis: Long,
+    /** The advertiser, so a responder can read hotspot details over GATT. */
+    val device: BluetoothDevice? = null,
 )
 
 class BleIncidentScanner(private val context: Context) {
@@ -67,11 +70,15 @@ class BleIncidentScanner(private val context: Context) {
 
     fun stop() {
         val scanCallback = callback ?: return
-        runCatching {
-            context.getSystemService(BluetoothManager::class.java)
-                ?.adapter?.bluetoothLeScanner?.stopScan(scanCallback)
-        }
         callback = null
+        try {
+            val scanner = context.getSystemService(BluetoothManager::class.java)
+                ?.adapter
+                ?.bluetoothLeScanner
+            scanner?.stopScan(scanCallback)
+        } catch (error: SecurityException) {
+            // Scan permission was revoked. Nothing further to stop.
+        }
     }
 
     fun prune(now: Long = System.currentTimeMillis(), maxAgeMs: Long = 20_000) {
@@ -84,14 +91,16 @@ class BleIncidentScanner(private val context: Context) {
         val service = record.getServiceData(ParcelUuid(SosBeaconCodec.SERVICE_UUID))
         val beacon = SosBeaconCodec.decode(manufacturer, service) ?: return
         if (beacon.code.isBlank()) return
-        val seen = NearbyIncident(
-            code = beacon.code,
-            room = beacon.room.ifBlank { "Unknown room" },
-            ssid = beacon.ssid,
-            rssi = result.rssi,
-            lastSeenMillis = System.currentTimeMillis(),
-        )
         _incidents.update { current ->
+            val previous = current.firstOrNull { it.code == beacon.code }
+            val seen = NearbyIncident(
+                code = beacon.code,
+                room = beacon.room.ifBlank { previous?.room.orEmpty() }.ifBlank { "Unknown room" },
+                ssid = beacon.ssid.ifBlank { previous?.ssid.orEmpty() },
+                rssi = result.rssi,
+                lastSeenMillis = System.currentTimeMillis(),
+                device = result.device ?: previous?.device,
+            )
             (current.filter { it.code != seen.code } + seen).sortedByDescending { it.rssi }
         }
     }

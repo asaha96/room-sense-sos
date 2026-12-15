@@ -26,12 +26,23 @@ class BleBroadcaster(private val context: Context) {
 
     fun start(beacon: SosBeacon, onStatus: (String) -> Unit) {
         stop()
-        val adapter = manager?.adapter
+        val adapter = try {
+            manager?.adapter
+        } catch (error: SecurityException) {
+            onStatus("Bluetooth permission is missing. ${error.message.orEmpty()}".trim())
+            return
+        }
         if (adapter == null) {
             onStatus("This device has no Bluetooth radio.")
             return
         }
-        if (!adapter.isEnabled) {
+        val enabled = try {
+            adapter.isEnabled
+        } catch (error: SecurityException) {
+            onStatus("Bluetooth permission is missing. ${error.message.orEmpty()}".trim())
+            return
+        }
+        if (!enabled) {
             onStatus("Bluetooth is off, so nearby phones cannot hear this SOS yet.")
             return
         }
@@ -39,7 +50,12 @@ class BleBroadcaster(private val context: Context) {
             onStatus("Bluetooth advertise permission is missing.")
             return
         }
-        val le = adapter.bluetoothLeAdvertiser
+        val le = try {
+            adapter.bluetoothLeAdvertiser
+        } catch (error: SecurityException) {
+            onStatus("BLE advertising was denied. ${error.message.orEmpty()}".trim())
+            return
+        }
         if (le == null) {
             onStatus("This device cannot send BLE advertisements.")
             return
@@ -74,7 +90,9 @@ class BleBroadcaster(private val context: Context) {
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-            .setConnectable(false)
+            // Connectable so a responder can read hotspot details from
+            // JoinInfoGattServer. The flags this adds still fit in 31 bytes.
+            .setConnectable(true)
             .setTimeout(0)
             .build()
 
@@ -106,10 +124,17 @@ class BleBroadcaster(private val context: Context) {
     fun stop() {
         val le = advertiser
         val active = callback
-        if (le != null && active != null) {
-            runCatching { le.stopAdvertising(active) }
-        }
+        advertiser = null
         callback = null
+        if (le == null || active == null) return
+        if (Build.VERSION.SDK_INT >= 31 && !granted(android.Manifest.permission.BLUETOOTH_ADVERTISE)) {
+            return
+        }
+        try {
+            le.stopAdvertising(active)
+        } catch (error: SecurityException) {
+            // Advertise permission was revoked after the broadcast started.
+        }
     }
 
     private fun granted(permission: String): Boolean {
