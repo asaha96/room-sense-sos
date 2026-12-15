@@ -13,6 +13,10 @@ import androidx.core.content.ContextCompat
 import edu.gatech.cs8803.roomsense.domain.beacon.SosBeacon
 import edu.gatech.cs8803.roomsense.domain.beacon.SosBeaconCodec
 
+fun interface BleAdvertiseResult {
+    fun onResult(started: Boolean, note: String)
+}
+
 /**
  * Legacy advertisements, so a second phone on Android 8 or newer can hear them.
  * The incident code and room ride in manufacturer data. The hotspot SSID rides
@@ -24,52 +28,61 @@ class BleBroadcaster(private val context: Context) {
     private var advertiser: BluetoothLeAdvertiser? = null
     private var callback: AdvertiseCallback? = null
 
-    fun start(beacon: SosBeacon, onStatus: (String) -> Unit) {
+    fun start(beacon: SosBeacon, onResult: BleAdvertiseResult) {
         stop()
-        val adapter = manager?.adapter
-        if (adapter == null) {
-            onStatus("This device has no Bluetooth radio.")
+        val adapter = try {
+            manager?.adapter
+        } catch (error: SecurityException) {
+            onResult.onResult(false, permissionNote(error))
             return
         }
-        if (!adapter.isEnabled) {
-            onStatus("Bluetooth is off, so nearby phones cannot hear this SOS yet.")
+        if (adapter == null) {
+            onResult.onResult(false, "This device has no Bluetooth radio.")
+            return
+        }
+        val enabled = try {
+            adapter.isEnabled
+        } catch (error: SecurityException) {
+            onResult.onResult(false, permissionNote(error))
+            return
+        }
+        if (!enabled) {
+            onResult.onResult(false, "Bluetooth is off, so nearby phones cannot hear this SOS yet.")
             return
         }
         if (Build.VERSION.SDK_INT >= 31 && !granted(android.Manifest.permission.BLUETOOTH_ADVERTISE)) {
-            onStatus("Bluetooth advertise permission is missing.")
+            onResult.onResult(false, "Bluetooth advertise permission is missing.")
             return
         }
-        val le = adapter.bluetoothLeAdvertiser
+        val le = try {
+            adapter.bluetoothLeAdvertiser
+        } catch (error: SecurityException) {
+            onResult.onResult(false, "BLE advertising was denied. ${error.message.orEmpty()}".trim())
+            return
+        }
         if (le == null) {
-            onStatus("This device cannot send BLE advertisements.")
+            onResult.onResult(false, "This device cannot send BLE advertisements.")
+            return
+        }
+
+        val plan = SosBeaconCodec.legacyAdvertisement(beacon)
+        if (!plan.fitsLegacyBudget()) {
+            onResult.onResult(false, "The BLE packet is too big for a legacy advertisement.")
             return
         }
         advertiser = le
 
-        val full = SosBeaconCodec.encodeFull(beacon.code, beacon.ssid, beacon.room, maxBytes = 24)
-        val fullDecoded = SosBeaconCodec.decode(full, null)
-        val fits = fullDecoded?.code == beacon.code &&
-            fullDecoded.ssid == beacon.ssid &&
-            fullDecoded.room == beacon.room
-
         val advertiseData = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
-            .addManufacturerData(
-                SosBeaconCodec.COMPANY_ID,
-                if (fits) full else SosBeaconCodec.encodeRoom(beacon.code, beacon.room, maxBytes = 24),
-            )
+            .addManufacturerData(SosBeaconCodec.COMPANY_ID, plan.manufacturerData)
             .build()
-        val scanResponse = if (fits) {
-            null
-        } else {
+        val scanResponse = plan.scanResponse?.let { payload ->
             AdvertiseData.Builder()
                 .setIncludeDeviceName(false)
-                .addServiceData(
-                    ParcelUuid(SosBeaconCodec.SERVICE_UUID),
-                    SosBeaconCodec.encodeSsid(beacon.ssid, maxBytes = 27),
-                )
+                .addServiceData(ParcelUuid(SosBeaconCodec.SERVICE_UUID), payload)
                 .build()
         }
+        val split = plan.scanResponse != null
 
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
@@ -80,36 +93,52 @@ class BleBroadcaster(private val context: Context) {
 
         val advertiseCallback = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-                onStatus(
-                    if (fits) {
-                        "Broadcasting code, room, and hotspot name over BLE."
-                    } else {
+                onResult.onResult(
+                    true,
+                    if (split) {
                         "Broadcasting over BLE. The hotspot name is in the scan response."
+                    } else {
+                        "Broadcasting code, room, and hotspot name over BLE."
                     },
                 )
             }
 
             override fun onStartFailure(errorCode: Int) {
-                onStatus("BLE advertising failed (code $errorCode).")
+                onResult.onResult(false, "BLE advertising failed (code $errorCode).")
             }
         }
         callback = advertiseCallback
         try {
             le.startAdvertising(settings, advertiseData, scanResponse, advertiseCallback)
         } catch (error: SecurityException) {
-            onStatus("BLE advertising was denied. ${error.message.orEmpty()}".trim())
+            callback = null
+            advertiser = null
+            onResult.onResult(false, "BLE advertising was denied. ${error.message.orEmpty()}".trim())
         } catch (error: IllegalArgumentException) {
-            onStatus("The BLE packet was rejected. ${error.message.orEmpty()}".trim())
+            callback = null
+            advertiser = null
+            onResult.onResult(false, "The BLE packet was rejected. ${error.message.orEmpty()}".trim())
         }
     }
 
     fun stop() {
         val le = advertiser
         val active = callback
-        if (le != null && active != null) {
-            runCatching { le.stopAdvertising(active) }
-        }
+        advertiser = null
         callback = null
+        if (le == null || active == null) return
+        if (Build.VERSION.SDK_INT >= 31 && !granted(android.Manifest.permission.BLUETOOTH_ADVERTISE)) {
+            return
+        }
+        try {
+            le.stopAdvertising(active)
+        } catch (error: SecurityException) {
+            // Advertise permission was revoked after the broadcast started.
+        }
+    }
+
+    private fun permissionNote(error: SecurityException): String {
+        return "Bluetooth permission is missing. ${error.message.orEmpty()}".trim()
     }
 
     private fun granted(permission: String): Boolean {

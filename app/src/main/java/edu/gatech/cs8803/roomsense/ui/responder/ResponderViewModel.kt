@@ -29,7 +29,10 @@ class ResponderViewModel(graph: AppGraph) : ViewModel() {
 
     fun startListening() {
         if (listening) return
-        status = scanner.start()
+        status = scanner.start { failure ->
+            listening = false
+            status = failure
+        }
         listening = status.startsWith("Listening")
     }
 
