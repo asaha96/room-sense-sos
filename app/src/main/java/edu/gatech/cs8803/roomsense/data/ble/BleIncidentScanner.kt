@@ -87,15 +87,16 @@ class BleIncidentScanner(private val context: Context) {
         val service = record.getServiceData(ParcelUuid(SosBeaconCodec.SERVICE_UUID))
         val beacon = SosBeaconCodec.decode(manufacturer, service) ?: return
         if (beacon.code.isBlank()) return
-        val seen = NearbyIncident(
-            code = beacon.code,
-            room = beacon.room.ifBlank { "Unknown room" },
-            ssid = beacon.ssid,
-            rssi = result.rssi,
-            lastSeenMillis = System.currentTimeMillis(),
-            device = result.device,
-        )
         _incidents.update { current ->
+            val previous = current.firstOrNull { it.code == beacon.code }
+            val seen = NearbyIncident(
+                code = beacon.code,
+                room = beacon.room.ifBlank { previous?.room.orEmpty() }.ifBlank { "Unknown room" },
+                ssid = beacon.ssid.ifBlank { previous?.ssid.orEmpty() },
+                rssi = result.rssi,
+                lastSeenMillis = System.currentTimeMillis(),
+                device = result.device ?: previous?.device,
+            )
             (current.filter { it.code != seen.code } + seen).sortedByDescending { it.rssi }
         }
     }

@@ -96,6 +96,7 @@ class RemoteMapSession(
         }
         var failures = 0
         var everConnected = false
+        var lastError = ""
         while (currentCoroutineContext().isActive) {
             val device = latestDevice() ?: lastDevice
             lastDevice = device
@@ -118,7 +119,9 @@ class RemoteMapSession(
                 link.highPriority()
                 link.discover()
                 if (!link.has(JoinInfoCodec.SERVICE_UUID, MapWire.STATUS_UUID)) {
-                    throw Fatal("The caller's app does not send the map over Bluetooth. Install the same version on both phones, or use the hotspot page.")
+                    // The GATT service is registered asynchronously, and a responder
+                    // can connect in that window. Retry instead of blaming the app version.
+                    throw GattException("The caller's map service is not ready yet. Reconnecting.")
                 }
                 everConnected = true
                 failures = 0
@@ -128,12 +131,17 @@ class RemoteMapSession(
                 return
             } catch (error: GattException) {
                 failures += 1
-                _state.update { it.copy(message = error.message.orEmpty()) }
+                lastError = error.message.orEmpty()
+                _state.update { it.copy(message = lastError) }
             } finally {
                 link?.close()
             }
             if (failures >= MAX_FAILURES) {
-                fail("Lost the caller's phone over Bluetooth. Move closer and retry, or use the hotspot page.")
+                fail(
+                    lastError.ifBlank {
+                        "Lost the caller's phone over Bluetooth. Move closer and retry, or use the hotspot page."
+                    },
+                )
                 return
             }
             delay(minOf(1_000L shl (failures - 1).coerceAtLeast(0), 8_000L))

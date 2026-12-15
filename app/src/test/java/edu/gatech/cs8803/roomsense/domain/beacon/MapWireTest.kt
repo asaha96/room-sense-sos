@@ -87,6 +87,28 @@ class MapWireTest {
     }
 
     @Test
+    fun readSlicesReassembleAChunkAtTheDefaultMtu() {
+        val framed = MapWire.frame(MapWire.BLOB_FLOOR, 0xFEDCBA98L, 3, Random(3).nextBytes(480))
+        val parts = ArrayList<ByteArray>()
+        var offset = 0
+        while (offset < framed.size) {
+            val slice = MapWire.readSlice(framed, offset, mtu = 23)!!
+            assertTrue(slice.size <= 22)
+            assertTrue(slice.isNotEmpty())
+            parts += slice
+            offset += slice.size
+        }
+        assertNull(MapWire.readSlice(framed, framed.size + 1, 23))
+        assertEquals(0, MapWire.readSlice(framed, framed.size, 23)!!.size)
+        val joined = java.io.ByteArrayOutputStream()
+        parts.forEach(joined::write)
+        assertArrayEquals(framed, joined.toByteArray())
+        val heard = MapWire.unframe(framed)!!
+        assertEquals(0xFEDCBA98L, heard.version)
+        assertEquals(3, heard.index)
+    }
+
+    @Test
     fun selectRoundTrips() {
         assertEquals(MapWire.BLOB_FLOOR to 40_000, MapWire.decodeSelect(MapWire.encodeSelect(MapWire.BLOB_FLOOR, 40_000)))
         assertNull(MapWire.decodeSelect(byteArrayOf(1)))

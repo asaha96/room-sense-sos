@@ -153,6 +153,19 @@ object MapWire {
         return blob to index
     }
 
+    /**
+     * The slice of [value] to put in one ATT read response.
+     * A response can carry at most `mtu - 1` bytes. The client repeats the
+     * read with a higher offset until it has the whole value.
+     * Returns null when [offset] is past the value.
+     */
+    fun readSlice(value: ByteArray, offset: Int, mtu: Int): ByteArray? {
+        if (offset < 0 || offset > value.size) return null
+        val max = (mtu - 1).coerceAtLeast(1)
+        val end = (offset + max).coerceAtMost(value.size)
+        return value.copyOfRange(offset, end)
+    }
+
     /** Frame chunk [index] of [blob]. An index past the end yields an empty payload. */
     fun frame(blob: Int, version: Long, index: Int, data: ByteArray): ByteArray {
         val start = (index.toLong() * CHUNK_PAYLOAD).coerceAtMost(data.size.toLong()).toInt()

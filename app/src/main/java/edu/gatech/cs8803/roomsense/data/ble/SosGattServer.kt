@@ -52,6 +52,7 @@ class SosGattServer(
     private val connected = ConcurrentHashMap.newKeySet<BluetoothDevice>()
     private val subscribed = ConcurrentHashMap.newKeySet<BluetoothDevice>()
     private val selection = ConcurrentHashMap<String, Pair<Int, Int>>()
+    private val deviceMtu = ConcurrentHashMap<String, Int>()
     private var notifySeq = 0
 
     private var stateReceiver: BroadcastReceiver? = null
@@ -123,7 +124,10 @@ class SosGattServer(
                     BluetoothGattCharacteristic.PERMISSION_READ,
                 ),
             )
-            opened.addService(service)
+            if (!opened.addService(service)) {
+                opened.close()
+                return "Could not publish the Bluetooth map service."
+            }
             statusCharacteristic = statusChar
             server = opened
             null
@@ -174,6 +178,7 @@ class SosGattServer(
         connected.clear()
         subscribed.clear()
         selection.clear()
+        deviceMtu.clear()
     }
 
     private fun notifySubscribers() {
@@ -213,6 +218,14 @@ class SosGattServer(
     }
 
     private val callback = object : BluetoothGattServerCallback() {
+        override fun onServiceAdded(status: Int, service: BluetoothGattService) {
+            if (status != BluetoothGatt.GATT_SUCCESS) closeServer()
+        }
+
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            if (mtu >= DEFAULT_MTU) deviceMtu[addressOf(device)] = mtu
+        }
+
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 connected += device
@@ -233,13 +246,14 @@ class SosGattServer(
             val active = server ?: return
             try {
                 val bytes = valueFor(device, characteristic.uuid)
+                val slice = bytes?.let { MapWire.readSlice(it, offset, mtuFor(device)) }
                 when {
                     bytes == null ->
                         active.sendResponse(device, requestId, BluetoothGatt.GATT_READ_NOT_PERMITTED, offset, null)
-                    offset > bytes.size ->
+                    slice == null ->
                         active.sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null)
                     else ->
-                        active.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, bytes.copyOfRange(offset, bytes.size))
+                        active.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, slice)
                 }
             } catch (_: SecurityException) {
             }
@@ -312,6 +326,18 @@ class SosGattServer(
         }
     }
 
+    private fun mtuFor(device: BluetoothDevice): Int = deviceMtu[addressOf(device)] ?: DEFAULT_MTU
+
+    private fun addressOf(device: BluetoothDevice): String = try {
+        device.address ?: ""
+    } catch (_: SecurityException) {
+        ""
+    }
+
     private fun granted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    private companion object {
+        const val DEFAULT_MTU = 23
+    }
 }
